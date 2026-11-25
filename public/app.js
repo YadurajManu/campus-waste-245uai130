@@ -8,6 +8,8 @@ const file = document.querySelector('#file');
 const preview = document.querySelector('#preview');
 const status = document.querySelector('#status');
 const results = document.querySelector('#results');
+const outputPanel = results.closest('.output-panel');
+const samples = document.querySelectorAll('[data-sample]');
 const metrics = document.querySelector('#metrics');
 const settings = fetch('./metrics.json').then(response => {
   if (!response.ok) throw new Error('Could not load the project results.');
@@ -25,6 +27,7 @@ settings.then(report => {
   table.innerHTML = '<thead><tr><th scope="col">Model</th><th scope="col">Accuracy</th><th scope="col">Macro F1</th></tr></thead><tbody></tbody>';
   for (const experiment of report.models) {
     const row = table.tBodies[0].insertRow();
+    row.dataset.selected = String(experiment.name === report.selectedModel);
     const label = document.createElement('th');
     label.scope = 'row';
     label.textContent = experiment.name;
@@ -35,11 +38,29 @@ settings.then(report => {
   metrics.replaceChildren(summary, table);
 }).catch(error => { metrics.textContent = error.message; });
 
+function setStatus(state, message) {
+  outputPanel.dataset.state = state;
+  status.textContent = message;
+}
+
+function revealOutput() {
+  if (outputPanel.getBoundingClientRect().top >= window.innerHeight) {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    outputPanel.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+  }
+}
+
+function selectSample(selected) {
+  for (const sample of samples) {
+    sample.setAttribute('aria-pressed', String(sample === selected));
+  }
+}
+
 async function classify(url, label) {
   const request = ++activeRequest;
   results.replaceChildren();
   preview.hidden = true;
-  status.textContent = 'Preparing image and loading model…';
+  setStatus('loading', 'Preparing your image…');
   try {
     const image = new Image();
     image.src = url;
@@ -49,6 +70,7 @@ async function classify(url, label) {
     preview.alt = label;
     preview.hidden = false;
 
+    setStatus('loading', 'Analyzing the image…');
     const report = await settings;
     model ??= ort.InferenceSession.create('./models/waste.onnx', { executionProviders: ['wasm'] })
       .catch(error => { model = undefined; throw error; });
@@ -74,15 +96,20 @@ async function classify(url, label) {
     const output = await session.run({ image: new ort.Tensor('float32', data, [1, 3, size, size]) });
     if (request !== activeRequest) return;
     const scores = rankedScores(output.logits.data, report.classes);
-    status.textContent = `Prediction: ${scores[0].label}`;
+    setStatus('success', `Prediction: ${scores[0].label}`);
     const heading = document.createElement('h3');
     heading.textContent = scores[0].label;
     results.append(heading);
     for (const { label: name, probability } of scores.slice(0, 3)) {
       const row = document.createElement('div');
       row.className = 'score';
-      const text = document.createElement('span');
-      text.textContent = `${name} · ${percent(probability)}`;
+      const text = document.createElement('div');
+      text.className = 'score-label';
+      const material = document.createElement('span');
+      material.textContent = name;
+      const value = document.createElement('strong');
+      value.textContent = percent(probability);
+      text.append(material, value);
       const bar = document.createElement('progress');
       bar.max = 1;
       bar.value = probability;
@@ -90,26 +117,32 @@ async function classify(url, label) {
       row.append(text, bar);
       results.append(row);
     }
-    if (window.matchMedia('(max-width: 720px)').matches && heading.getBoundingClientRect().top >= window.innerHeight) {
-      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      status.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
-    }
+    const note = document.createElement('p');
+    note.className = 'result-note';
+    note.textContent = scores[0].probability < 0.65
+      ? 'The model is uncertain. Try a closer photo of one item in good light.'
+      : 'Scores show how strongly the model favors each material.';
+    results.append(note);
+    revealOutput();
   } catch (error) {
     if (request !== activeRequest) return;
     console.error(error);
-    status.textContent = 'Could not classify this image. Try a JPG, PNG or WebP image, or use a sample.';
+    setStatus('error', 'Could not classify this image. Try another photo or choose a sample.');
+    revealOutput();
   }
 }
 
 function useFile(selected) {
   if (!selected) return;
+  selectSample(null);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = undefined;
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(selected.type) || selected.size > 12 * 1024 * 1024) {
     activeRequest += 1;
     results.replaceChildren();
     preview.hidden = true;
-    status.textContent = 'Choose a JPG, PNG or WebP image under 12 MB.';
+    setStatus('error', 'Choose a JPG, PNG or WebP image under 12 MB.');
+    revealOutput();
     return;
   }
   previewUrl = URL.createObjectURL(selected);
@@ -122,14 +155,22 @@ file.addEventListener('change', () => {
 });
 const drop = file.closest('label');
 if (drop) {
-  drop.addEventListener('dragover', event => event.preventDefault());
+  drop.addEventListener('dragover', event => {
+    event.preventDefault();
+    drop.classList.add('is-dragging');
+  });
+  drop.addEventListener('dragleave', event => {
+    if (!drop.contains(event.relatedTarget)) drop.classList.remove('is-dragging');
+  });
   drop.addEventListener('drop', event => {
     event.preventDefault();
+    drop.classList.remove('is-dragging');
     useFile(event.dataTransfer.files[0]);
   });
 }
-for (const sample of document.querySelectorAll('[data-sample]')) {
+for (const sample of samples) {
   sample.addEventListener('click', () => {
+    selectSample(sample);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = undefined;
     classify(`./samples/${sample.dataset.sample}.jpg`, `Sample ${sample.dataset.sample} item`);
