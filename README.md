@@ -8,7 +8,7 @@ paper, plastic, or general trash. It compares a custom CNN with MobileNetV2 tran
 learning. The deployed app runs the selected ONNX model in the browser, keeping
 uploaded photos on the device.
 
-[Live Vercel demo](https://campus-waste-245uai130.vercel.app) · [Printable report](public/project-report.pdf)
+[Live Vercel demo](https://campus-waste-245uai130.vercel.app) · [Printable report](public/project-report.pdf) · [Submission PowerPoint](submission/CampusSort-Yaduraj-Singh-245UAI130.pptx)
 
 ## Run the demo locally
 
